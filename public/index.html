@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Blog Platform</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font-family: Arial, sans-serif;
+      }
+      body { margin: 0; background: #0f172a; color: #f8fafc; }
+      main { max-width: 900px; margin: 0 auto; padding: 2rem; }
+      .card { background: #111827; border-radius: 12px; padding: 1rem 1.25rem; margin-bottom: 1rem; }
+      form { display: grid; gap: 0.75rem; }
+      input, textarea, button { font: inherit; padding: 0.7rem; border-radius: 8px; border: 1px solid #334155; }
+      button { cursor: pointer; background: #2563eb; color: white; border: none; }
+      button.secondary { background: #64748b; }
+      .row { display: flex; gap: 0.75rem; flex-wrap: wrap; }
+      .meta { color: #94a3b8; font-size: 0.9rem; }
+      .hidden { display: none; }
+      .post-actions { display: flex; gap: 0.5rem; }
+      .comments { margin-top: 0.75rem; padding-left: 1rem; border-left: 2px solid #334155; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Blog Platform</h1>
+      <p>Create posts, comment, and manage your content.</p>
+
+      <section id="auth-panel" class="card">
+        <h2>Register or Login</h2>
+        <form id="auth-form">
+          <input id="auth-username" placeholder="Username" required />
+          <input id="auth-email" type="email" placeholder="Email" />
+          <input id="auth-password" type="password" placeholder="Password" required />
+          <div class="row">
+            <button type="submit" id="auth-submit">Register</button>
+            <button type="button" class="secondary" id="toggle-mode">Switch to Login</button>
+          </div>
+        </form>
+        <p id="auth-message"></p>
+      </section>
+
+      <section id="app-panel" class="hidden">
+        <div class="card">
+          <h2>Create Post</h2>
+          <form id="post-form">
+            <input id="post-title" placeholder="Title" required />
+            <textarea id="post-content" rows="5" placeholder="Write something awesome..." required></textarea>
+            <button type="submit">Publish Post</button>
+          </form>
+          <p id="post-message"></p>
+        </div>
+
+        <div id="posts"></div>
+      </section>
+    </main>
+
+    <script>
+      const state = { token: localStorage.getItem('blog-token') || null, mode: 'register' };
+      const authForm = document.getElementById('auth-form');
+      const authSubmit = document.getElementById('auth-submit');
+      const toggleMode = document.getElementById('toggle-mode');
+      const authMessage = document.getElementById('auth-message');
+      const authPanel = document.getElementById('auth-panel');
+      const appPanel = document.getElementById('app-panel');
+      const postsContainer = document.getElementById('posts');
+      const postForm = document.getElementById('post-form');
+      const postMessage = document.getElementById('post-message');
+
+      function setMode(mode) {
+        state.mode = mode;
+        authSubmit.textContent = mode === 'register' ? 'Register' : 'Login';
+        toggleMode.textContent = mode === 'register' ? 'Switch to Login' : 'Switch to Register';
+        document.getElementById('auth-email').style.display = mode === 'register' ? 'block' : 'none';
+      }
+
+      async function api(path, options = {}) {
+        const response = await fetch(path, {
+          headers: { 'Content-Type': 'application/json', ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}) },
+          ...options
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || 'Request failed');
+        return data;
+      }
+
+      function renderPosts(posts) {
+        postsContainer.innerHTML = posts.length ? posts.map(post => `
+          <article class="card">
+            <h3>${post.title}</h3>
+            <p>${post.content}</p>
+            <div class="meta">By ${post.username} • ${new Date(post.created_at).toLocaleString()}</div>
+            <div class="post-actions">
+              <button class="secondary" onclick="editPost(${post.id}, '${post.title.replace(/'/g, "\\'")}', '${post.content.replace(/'/g, "\\'")}')">Edit</button>
+              <button class="secondary" onclick="deletePost(${post.id})">Delete</button>
+            </div>
+            <div class="comments">
+              <h4>Comments</h4>
+              <div id="comments-${post.id}"></div>
+              <form onsubmit="event.preventDefault(); addComment(${post.id});">
+                <textarea id="comment-input-${post.id}" rows="2" placeholder="Write a comment"></textarea>
+                <button type="submit">Add Comment</button>
+              </form>
+            </div>
+          </article>
+        `).join('') : '<div class="card">No posts yet. Be the first to publish.</div>';
+        posts.forEach(post => loadComments(post.id));
+      }
+
+      async function loadPosts() {
+        const posts = await api('/api/posts');
+        renderPosts(posts);
+      }
+
+      async function loadComments(postId) {
+        const comments = await api(`/api/posts/${postId}/comments`);
+        const container = document.getElementById(`comments-${postId}`);
+        container.innerHTML = comments.length ? comments.map(comment => `
+          <div class="card" style="margin:0.5rem 0; padding:0.75rem;">
+            <strong>${comment.username}</strong>
+            <div>${comment.content}</div>
+            <div class="meta">${new Date(comment.created_at).toLocaleString()}</div>
+          </div>
+        `).join('') : '<p>No comments yet.</p>';
+      }
+
+      authForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const username = document.getElementById('auth-username').value;
+        const email = document.getElementById('auth-email').value;
+        const password = document.getElementById('auth-password').value;
+        try {
+          const payload = state.mode === 'register'
+            ? await api('/api/register', { method: 'POST', body: JSON.stringify({ username, email, password }) })
+            : await api('/api/login', { method: 'POST', body: JSON.stringify({ username, password }) });
+          if (state.mode === 'register') {
+            authMessage.textContent = 'Registration successful. Please login.';
+            setMode('login');
+          } else {
+            state.token = payload.token;
+            localStorage.setItem('blog-token', payload.token);
+            authPanel.classList.add('hidden');
+            appPanel.classList.remove('hidden');
+            authMessage.textContent = '';
+            await loadPosts();
+          }
+        } catch (error) {
+          authMessage.textContent = error.message;
+        }
+      });
+
+      toggleMode.addEventListener('click', () => setMode(state.mode === 'register' ? 'login' : 'register'));
+
+      postForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const title = document.getElementById('post-title').value;
+        const content = document.getElementById('post-content').value;
+        try {
+          await api('/api/posts', { method: 'POST', body: JSON.stringify({ title, content }) });
+          postForm.reset();
+          postMessage.textContent = 'Post published!';
+          await loadPosts();
+        } catch (error) {
+          postMessage.textContent = error.message;
+        }
+      });
+
+      window.addComment = async function(postId) {
+        const input = document.getElementById(`comment-input-${postId}`);
+        try {
+          await api(`/api/posts/${postId}/comments`, { method: 'POST', body: JSON.stringify({ content: input.value }) });
+          input.value = '';
+          await loadComments(postId);
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+
+      window.editPost = function(postId, title, content) {
+        const nextTitle = prompt('Edit title', title);
+        if (nextTitle === null) return;
+        const nextContent = prompt('Edit content', content);
+        if (nextContent === null) return;
+        api(`/api/posts/${postId}`, { method: 'PUT', body: JSON.stringify({ title: nextTitle, content: nextContent }) })
+          .then(() => loadPosts())
+          .catch((error) => alert(error.message));
+      };
+
+      window.deletePost = function(postId) {
+        if (!confirm('Delete this post?')) return;
+        api(`/api/posts/${postId}`, { method: 'DELETE' })
+          .then(() => loadPosts())
+          .catch((error) => alert(error.message));
+      };
+
+      setMode('register');
+      if (state.token) {
+        authPanel.classList.add('hidden');
+        appPanel.classList.remove('hidden');
+        loadPosts().catch(() => localStorage.removeItem('blog-token'));
+      }
+    </script>
+  </body>
+</html>
